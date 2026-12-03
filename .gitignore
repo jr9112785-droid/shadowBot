@@ -4,3 +4,4 @@ session/
 *.opus
 *.mp4
 .env
+sessions/
