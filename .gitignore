@@ -1,0 +1,6 @@
+node_modules/
+session/
+*.mp3
+*.opus
+*.mp4
+.env

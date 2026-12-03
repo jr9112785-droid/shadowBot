@@ -1,0 +1,42 @@
+import { execSync } from 'child_process'
+import fs from 'fs'
+function getJsonCurl(url) {
+try {
+let out = execSync(`curl -s -L --max-time 15 "${url}"`, { encoding: 'utf-8' })
+return JSON.parse(out)
+} catch { return {} }
+}
+export default {
+command: ['kiss','besar','hug','abrazar','pat','acariciar','slap','cachetear','bite','morder','cuddle','acurrucar','poke','tocar','lick','lamer','bonk','bully','molestar','cry','llorar','dance','bailar','happy','feliz','highfive','chocalos5','kick','patear','nom','comer','smile','sonreir','smug','wave','saludar','wink','guinar','yeet','blush','sonrojar'],
+category: 'Anime',
+desc: 'Reacciones anime en GIF.',
+run: async (sock, m, { jid }) => {
+try {
+let senderId = m.sender || m.author || m.key?.participant || m.key?.remoteJid || jid || 'usuario'
+let yo = '@' + String(senderId).split('@')[0]
+let raw = m.text || m.body || m.message?.conversation || m.message?.extendedTextMessage?.text || ''
+let usado = String(raw).toLowerCase().split(' ')[0].replace(/^[.!\/]/, '').trim()
+let mapa = { kiss:'kiss', besar:'kiss', hug:'hug', abrazar:'hug', pat:'pat', acariciar:'pat', slap:'slap', cachetear:'slap', bite:'bite', morder:'bite', cuddle:'cuddle', acurrucar:'cuddle', poke:'poke', tocar:'poke', lick:'lick', lamer:'lick', bonk:'bonk', bully:'bully', molestar:'bully', cry:'cry', llorar:'cry', dance:'dance', bailar:'dance', happy:'happy', feliz:'happy', highfive:'highfive', chocalos5:'highfive', kick:'kick', patear:'kick', nom:'nom', comer:'nom', smile:'smile', sonreir:'smile', smug:'smug', wave:'wave', saludar:'wave', wink:'wink', guinar:'wink', yeet:'yeet', blush:'blush', sonrojar:'blush' }
+let accion = mapa[usado] || 'kiss'
+let frases = { kiss:['le dio un beso a'], hug:['abrazó a'], pat:['acarició a'], slap:['le dio una cachetada a'], bite:['mordió a'], cuddle:['se acurrucó fuerte a'], poke:['tocó a'], lick:['lamió a'], bonk:['le dio un bonk a'], bully:['molestó a'], cry:['lloró por'], dance:['bailó con'], happy:['está feliz con'], highfive:['chocó los 5 con'], kick:['le dio una patada a'], nom:['comió a'], smile:['le sonrió a'], smug:['se hizo el agrandado con'], wave:['saludó a'], wink:['le guiñó a'], yeet:['tiró a'], blush:['se puso rojo por'] }
+let target = m.mentionedJid?.[0] || m.message?.extendedTextMessage?.contextInfo?.mentionedJid?.[0] || m.quoted?.author || null
+let frase = frases[accion][Math.floor(Math.random() * frases[accion].length)]
+let textoFinal = target ? `${yo} ${frase} @${String(target).split('@')[0]} 🥰` : `${yo} ${frase} a nadie... solito 😔`
+let imgUrl = ''
+let d = getJsonCurl('https://nekos.best/api/v2/' + accion + '?amount=1')
+imgUrl = d.results?.[0]?.url
+if (!imgUrl) {
+let d2 = getJsonCurl('https://api.otakugifs.xyz/gif?reaction=' + accion)
+imgUrl = d2.url
+}
+if (!imgUrl) throw new Error('nekos.best no respondió')
+if (!fs.existsSync('./temp')) fs.mkdirSync('./temp', { recursive: true })
+let file = './temp/' + Date.now() + '.mp4'
+execSync(`curl -s -L --max-time 20 "${imgUrl}" -o "${file}"`)
+if (!fs.existsSync(file) || fs.statSync(file).size < 1000) throw new Error('No se pudo bajar el GIF')
+let buffer = fs.readFileSync(file)
+await sock.sendMessage(jid, { video: buffer, gifPlayback: true, caption: textoFinal, mentions: [senderId, target].filter(Boolean) }, { quoted: m })
+try { fs.unlinkSync(file) } catch {}
+} catch(e) { await sock.sendMessage(jid, { text: 'Error: ' + e.message }, { quoted: m }) }
+}
+}

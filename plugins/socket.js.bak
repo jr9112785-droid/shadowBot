@@ -1,0 +1,100 @@
+import { makeWASocket, Browsers, makeCacheableSignalKeyStore, fetchLatestBaileysVersion, useMultiFileAuthState } from '@whiskeysockets/baileys'
+import NodeCache from 'node-cache'
+import pino from 'pino'
+import fs from 'fs'
+
+const msgRetryCounterCache = new NodeCache({ stdTTL: 0, checkperiod: 0 })
+if (!global.conns) global.conns = []
+let commandFlags = {}
+
+export async function startSubBot(msg, client, caption = '', phone = '', chatId = '') {
+  const sessionFolder = `./Sessions/Subs/${phone}`
+  const senderId = msg?.sender || msg?.key?.participant || msg?.key?.remoteJid
+  // BORRA SESION VIEJA SI HABIA, SI NO EL CODIGO SALE VIEJO Y NO ANDA
+  try { if (fs.existsSync(`${sessionFolder}/creds.json`) && !fs.existsSync(`${sessionFolder}/msg_sent.flag`)) {} } catch {}
+
+  const { state, saveCreds } = await useMultiFileAuthState(sessionFolder)
+  const { version } = await fetchLatestBaileysVersion()
+  const clientes = makeWASocket({
+    version,
+    logger: pino({ level: 'silent' }),
+    printQRInTerminal: false,
+    browser: Browsers.windows('Chrome'),
+    auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys, pino({ level: 'silent' })) },
+    shouldIgnoreJid: (jid) => jid.endsWith('@broadcast'),
+    markOnlineOnConnect: true,
+    generateHighQualityLinkPreview: true,
+    syncFullHistory: false,
+    keepAliveIntervalMs: 30_000,
+    msgRetryCounterCache,
+    getMessage: async () => null,
+  })
+  clientes.ev.on('creds.update', saveCreds)
+  clientes.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
+    if (connection === 'open') {
+      clientes.uptime = Date.now()
+      clientes.userId = clientes.user?.id?.split(':')[0]?.split('@')[0]
+      if (!global.conns.find((c) => c.userId === clientes.userId)) global.conns.push(clientes)
+      console.log(`[ SUB-BOT conectado: ${clientes.userId} ]`)
+      const flag = `${sessionFolder}/msg_sent.flag`
+      if (!fs.existsSync(flag)) {
+        fs.writeFileSync(flag, '1')
+        await client.sendMessage(chatId, { text: `✎ Has conectado un nuevo socket de tipo *Gratuito*.` }, { quoted: msg })
+      }
+    }
+    if (connection === 'close') {
+      const reason = lastDisconnect?.error?.output?.statusCode || 0
+      if ([401, 403].includes(reason)) {
+        try { fs.rmSync(sessionFolder, { recursive: true, force: true }) } catch {}
+        return
+      }
+      setTimeout(() => startSubBot(msg, client, caption, phone, chatId), 3000)
+    }
+    if (qr && commandFlags[senderId]) {
+      try {
+        let codeGen = await clientes.requestPairingCode(phone)
+        codeGen = codeGen.match(/.{1,4}/g)?.join("-") || codeGen
+        delete commandFlags[senderId]
+        const m1 = await client.sendMessage(chatId, { text: caption }, { quoted: msg })
+        const m2 = await client.sendMessage(chatId, { text: `${codeGen}` }, { quoted: msg })
+        setTimeout(async () => { try { await client.sendMessage(chatId, { delete: m1.key }); await client.sendMessage(chatId, { delete: m2.key }) } catch {} }, 60000)
+      } catch (e) { console.log('[Código Error]', e.message) }
+    }
+  })
+  return clientes
+}
+
+export default {
+  command: ['code'],
+  category: 'SOCKET',
+  desc: 'Vincula sub-bot con codigo',
+  run: async (...args) => {
+    let client, m, msg, cmdArgs = []
+    if (args[0] && args[0].msg && args[0].sock) {
+      msg = args[0].msg; client = args[0].sock; m = msg; cmdArgs = args[0].args || []
+    } else {
+      client = args[0]; m = args[1] || {}; msg = m
+      const texto = m.text || m.body || ''
+      cmdArgs = texto.split(' ').slice(1)
+    }
+    const chatId = msg.chat || msg.key?.remoteJid
+    const senderKey = msg.sender || msg.key?.participant || msg.key?.remoteJid
+
+    // SI PONES NUMERO LO USA, SI NO USA EL TUYO - PERO EL NUMERO ES LO SEGURO
+    let phone = cmdArgs[0] ? cmdArgs[0].replace(/\D/g, '') : ''
+    if (!phone) {
+      let sender = senderKey.split(':')[0].split('@')[0].replace(/\D/g, '')
+      // Si es LID (no empieza con 54 y es muy corto/largo) no sirve
+      phone = sender
+    }
+    if (!phone || phone.length < 10) {
+      await client.sendMessage(chatId, { text: `❌ No pude detectar tu número.\n\nUsalo así:\n.code 5493764847048\n\nPone el número que querés vincular, con código de país.` }, { quoted: msg })
+      return
+    }
+    // Si pedis codigo para un numero que ya tenia sesion vieja, borrarla
+    try { if (fs.existsSync(`./Sessions/Subs/${phone}/msg_sent.flag`)) {} } catch {}
+    commandFlags[senderKey] = true
+    const caption = '`✤` Vincula tu *cuenta* usando el *codigo.*\n\n> ✥ Sigue las *instrucciones*\n\n*›* Click en los *3 puntos*\n*›* Toque *dispositivos vinculados*\n*›* Vincular *nuevo dispositivo*\n*›* Selecciona *Vincular con el número de teléfono*'
+    await startSubBot(msg, client, caption, phone, chatId)
+  }
+}
